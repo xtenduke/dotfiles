@@ -61,6 +61,28 @@ vim.lsp.enable "rust_analyzer"
 vim.lsp.config("roslyn", {})
 
 
+-- WebStorm-style "find usages": big centred float, results left, live code preview right
+local lsp_picker = {
+  layout_strategy = "horizontal",
+  layout_config = {
+    width = 0.92,
+    height = 0.85,
+    preview_width = 0.6,
+    prompt_position = "top",
+  },
+  sorting_strategy = "ascending",
+  borderchars = {
+    prompt = { "─", "│", " ", "│", "╭", "╮", "│", "│" },
+    results = { "─", "│", "─", "│", "├", "┤", "╯", "╰" },
+    preview = { "─", "│", "─", "│", "╭", "╮", "╯", "╰" },
+  },
+  -- Show the surrounding code on each row, not just the path
+  show_line = true,
+  trim_text = true,
+  fname_width = 45,
+  path_display = { "truncate" },
+}
+
 -- Override NvChad's buffer-local LSP mappings so gd/gr/gi use Telescope
 -- (buffer-local mappings beat globals, so we need LspAttach to win the race)
 vim.api.nvim_create_autocmd("LspAttach", {
@@ -68,7 +90,6 @@ vim.api.nvim_create_autocmd("LspAttach", {
     local map = vim.keymap.set
     local buf = args.buf
     local builtin = require "telescope.builtin"
-    local dropdown = require("telescope.themes").get_dropdown { previewer = false }
 
     map("n", "gd", function()
       vim.lsp.buf.definition({
@@ -87,13 +108,18 @@ vim.api.nvim_create_autocmd("LspAttach", {
           if all_same_file then
             vim.cmd "cfirst"
           else
-            builtin.quickfix(dropdown)
+            builtin.quickfix(vim.tbl_extend("force", lsp_picker, { prompt_title = "Definitions" }))
           end
         end,
       })
     end, { buffer = buf, desc = "Go to definition" })
-    map("n", "gr", function() builtin.lsp_references(dropdown) end, { buffer = buf, desc = "Find references" })
-    map("n", "gi", function() builtin.lsp_implementations(dropdown) end, { buffer = buf, desc = "Go to implementation" })
+    map("n", "gr", function() builtin.lsp_references(lsp_picker) end, { buffer = buf, desc = "Find references" })
+    map(
+      "n",
+      "gi",
+      function() builtin.lsp_implementations(lsp_picker) end,
+      { buffer = buf, desc = "Go to implementation" }
+    )
   end,
 })
 
