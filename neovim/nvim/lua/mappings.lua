@@ -35,6 +35,9 @@ map("t", "<C-o>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
 map("n", "<leader>gb", ":BlameToggle<CR>", { desc = "Toggle git blame" })
 
 -- LSP specific (gd/gr/gi set via LspAttach in lspconfig.lua to beat NvChad's buffer-local mappings)
+-- LSP diagnostics immediately, then project-wide `tsc --noEmit` results merged in
+map("n", "<leader>ge", function() require("custom.diagnostics").open() end, { desc = "List project diagnostics" })
+
 map("n", "K", vim.lsp.buf.hover, { desc = "Show hover info" })
 map("n", "<leader>rn", vim.lsp.buf.rename, { desc = "Rename symbol" })
 map("n", "<leader>f", function()
