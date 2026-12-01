@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Send yourself a Signal message from a script.
+#
+#   notify <who> <what...>
+#
+#   notify deploy "staging is live"
+#   notify claude "tests finished, 3 failures"
+#
+# For long-running jobs (and for Claude) to say "come look at this". Args after
+# the first are joined, so the body does not strictly need quoting.
+#
+# Delivery is a POST to a signal-cli-rest-api instance, which sends the message
+# to your own number (Note to Self). No platform-specific code, so this behaves
+# identically on macOS and Linux.
+#
+# Config: ~/.config/notify/config (override with NOTIFY_CONFIG). It holds a
+# phone number, so it lives outside this repo. Environment wins over the file.
+#
+#   SIGNAL_API=http://dev:8080   signal-cli-rest-api base url
+#   SIGNAL_NUMBER=+64...         your number; both sender and recipient
+#   SIGNAL_TIMEOUT=20            seconds before giving up on the send
+#
+# Exit codes - this fails LOUDLY on purpose, so an agent calling it notices
+# that delivery broke rather than assuming it was seen:
+#   0  delivered
+#   1  not delivered (unreachable, HTTP error, or not configured)
+#   2  bad arguments
+#
+# Because of that, `set -e` scripts will abort on a failed notification. Use
+# `notify ... || true` where the job matters more than the message.
+#
+# Most likely cause of a sudden exit 1 after a period of working: signal-cli
+# releases older than ~3 months stop being accepted by Signal's servers, so the
+# container on the API host needs pulling and recreating.
+
+set -uo pipefail
+
+usage() {
+  printf 'usage: %s <who> <what...>\n' "${0##*/}" >&2
+  printf '  who   who is notifying you - prefixes the message\n' >&2
+  printf '  what  message body - remaining args are joined\n' >&2
+  printf '\n  config: %s\n' "${NOTIFY_CONFIG:-$HOME/.config/notify/config}" >&2
+}
+
+case "${1:-}" in
+  -h | --help)
+    usage
+    exit 0
+    ;;
+esac
+
+if [ "$#" -lt 2 ]; then
+  usage
+  exit 2
+fi
+
+who=$1
+shift
+what=$*
+
+# Environment beats the config file, so capture it before sourcing.
+_env_api=${SIGNAL_API:-}
+_env_number=${SIGNAL_NUMBER:-}
+
+cfg="${NOTIFY_CONFIG:-$HOME/.config/notify/config}"
+if [ -r "$cfg" ]; then
+  # shellcheck source=/dev/null
+  . "$cfg"
+fi
+
+SIGNAL_API=${_env_api:-${SIGNAL_API:-}}
+SIGNAL_NUMBER=${_env_number:-${SIGNAL_NUMBER:-}}
+
+fail() {
+  printf 'notify: %s\n' "$1" >&2
+  printf 'notify: UNDELIVERED [%s] %s\n' "$who" "$what" >&2
+  exit 1
+}
+
+if [ -z "$SIGNAL_API" ] || [ -z "$SIGNAL_NUMBER" ]; then
+  fail "SIGNAL_API/SIGNAL_NUMBER not set (looked in $cfg)"
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  body=$(WHO="$who" WHAT="$what" NUM="$SIGNAL_NUMBER" python3 -c '
+import json, os
+n = os.environ["NUM"]
+print(json.dumps({
+    "message": "%s: %s" % (os.environ["WHO"], os.environ["WHAT"]),
+    "number": n,
+    "recipients": [n],
+}))') || fail "could not build request body"
+else
+  # Minimal JSON escaping: backslash, quote, then collapse newlines.
+  esc=$(printf '%s: %s' "$who" "$what" \
+    | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a' -e 'N' -e '$!ba' -e 's/\n/\\n/g')
+  body="{\"message\":\"$esc\",\"number\":\"$SIGNAL_NUMBER\",\"recipients\":[\"$SIGNAL_NUMBER\"]}"
+fi
+
+# Bounded: MODE=native spawns a binary per request, so allow a few seconds.
+# -w appends the status on its own line even when the connection fails (000).
+out=$(curl -sS --max-time "${SIGNAL_TIMEOUT:-20}" -w '\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  --data-binary "$body" \
+  "${SIGNAL_API%/}/v2/send" 2>&1)
+
+code=$(printf '%s\n' "$out" | tail -n1)
+payload=$(printf '%s\n' "$out" | sed '$d')
+
+# Point at the likely cause rather than guessing the same one every time.
+case "$code" in
+  2*) exit 0 ;;
+  000) hint="could not reach the API - is the signal-api container up on that host?" ;;
+  5*) hint="server-side failure - signal-cli may be out of date; pull and recreate the container" ;;
+  *) hint="" ;;
+esac
+
+[ -n "$payload" ] && printf 'notify: %s\n' "$payload" >&2
+[ -n "$hint" ] && printf 'notify: %s\n' "$hint" >&2
+fail "signal send to ${SIGNAL_API%/}/v2/send failed (HTTP $code)"
