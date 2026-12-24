@@ -15,7 +15,6 @@ map("n", "<leader>bq", winbar.close, { desc = "Close buffer in split" })
 -- Searching
 local builtin = require "telescope.builtin"
 map("n", "<leader>o", builtin.find_files, { desc = "Search for files" })
-map("n", "<leader>f", builtin.live_grep, { desc = "Search inside files" })
 map("n", "<C-o>", builtin.find_files, { desc = "Search for files" })
 map("n", "<C-f>", builtin.live_grep, { desc = "Fuzzy search whole directory" })
 map("n", "n", "nzz", { desc = "Next search match (centered)" })
@@ -34,16 +33,18 @@ map("t", "<C-o>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
 -- Git
 map("n", "<leader>gb", ":BlameToggle<CR>", { desc = "Toggle git blame" })
 
--- LSP specific (gd/gr/gi set via LspAttach in lspconfig.lua to beat NvChad's buffer-local mappings)
+-- LSP specific (gd/gr/gi are global maps, set in configs/lspconfig.lua)
 -- LSP diagnostics immediately, then project-wide `tsc --noEmit` results merged in
 map("n", "<leader>ge", function() require("custom.diagnostics").open() end, { desc = "List project diagnostics" })
 
-map("n", "K", vim.lsp.buf.hover, { desc = "Show hover info" })
+map("n", "gh", vim.lsp.buf.hover, { desc = "Hover docs" })
 map("n", "<leader>rn", vim.lsp.buf.rename, { desc = "Rename symbol" })
-map("n", "<leader>f", function()
-  vim.lsp.buf.format { async = true }
-end, { desc = "Format file" })
-map("v", "<leader>f", vim.lsp.buf.format, { desc = "Format selection" })
+-- conform (prettier) rather than vim.lsp.buf.format, which on TS would use
+-- tsserver's formatter and disagree with the project's .prettierrc. conform
+-- derives the range itself in visual mode.
+map({ "n", "v" }, "<leader>f", function()
+  require("conform").format { async = true, lsp_format = "fallback" }
+end, { desc = "Format (conform, lsp fallback)" })
 local hidden_actions = {
   "disable prettier",
   "show documentation",
@@ -80,9 +81,3 @@ map("n", "L", "5l", { desc = "Move right fast" })
 -- Uses '[  '] marks that Neovim sets automatically after a paste
 map("n", "p", "p=`]", { desc = "Paste and re-indent" })
 map("n", "P", "P=`[", { desc = "Paste above and re-indent" })
-
--- copilot
--- Copilot Suggestion Acceptance Key
-map('i', '<leader>i', function ()
-    vim.fn.feedkeys(vim.fn['copilot#Accept'](), '')
-end, { desc = 'Copilot Accept', noremap = true, silent = true })
